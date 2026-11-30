@@ -34,7 +34,7 @@
         .dcb--bar .dcb-actions { margin-top: 0; }
         .dcb-btn { appearance: none; border: 2px solid var(--dcb-primary); background: var(--dcb-primary); color: var(--dcb-primary-text); font: inherit; font-size: 14px; font-weight: 600; padding: 9px 16px; border-radius: calc(var(--dcb-radius) * .6); cursor: pointer; flex: 1 1 auto; text-align: center; }
         .dcb-btn--ghost { background: transparent; color: var(--dcb-text); border-color: transparent; text-decoration: underline; flex: 0 0 auto; }
-        .dcb-btn:focus-visible, .dcb-switch input:focus-visible + span, .dcb-float:focus-visible { outline: 3px solid var(--dcb-primary); outline-offset: 2px; }
+        .dcb-btn:focus-visible, .dcb-switch input:focus-visible + span, .dcb-float:focus-visible, .dcb a:focus-visible, .dcb-list summary:focus-visible { outline: 3px solid var(--dcb-primary); outline-offset: 2px; }
         .dcb-prefs { position: fixed; z-index: 2147483001; top: 50%; left: 50%; transform: translate(-50%, -50%); width: calc(100% - 32px); max-width: 560px; max-height: calc(100vh - 32px); overflow-y: auto; background: var(--dcb-bg); color: var(--dcb-text); border-radius: var(--dcb-radius); box-shadow: 0 20px 60px rgba(0,0,0,.3); padding: 24px; }
         .dcb-cat { border-top: 1px solid rgba(127,127,127,.25); padding: 14px 0; }
         .dcb-cat-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
@@ -123,11 +123,11 @@
                     <div class="dcb-cat-head">
                         <label class="dcb-cat-label" for="dcb-cat-{{ $category }}">{{ $text($category.'_label') }}</label>
                         <span class="dcb-switch">
-                            <input type="checkbox" id="dcb-cat-{{ $category }}" data-dcb-category="{{ $category }}">
+                            <input type="checkbox" role="switch" id="dcb-cat-{{ $category }}" data-dcb-category="{{ $category }}" aria-describedby="dcb-cat-{{ $category }}-desc">
                             <span></span>
                         </span>
                     </div>
-                    <p class="dcb-cat-desc">{{ $text($category.'_description') }}</p>
+                    <p class="dcb-cat-desc" id="dcb-cat-{{ $category }}-desc">{{ $text($category.'_description') }}</p>
                 @if(($cookieGroups[$category] ?? collect())->isNotEmpty())
                     <details class="dcb-list">
                         <summary>{{ $text('show_cookies') }} ({{ $cookieGroups[$category]->count() }})</summary>
@@ -177,14 +177,45 @@
         var prefsBackdrop = q('[data-dcb-prefs-backdrop]');
         var floatBtn = q('[data-dcb-float]');
         var lastFocus = null;
+        var isModal = root.classList.contains('dcb--modal');
+        var html = document.documentElement;
+        var previousScrollPadding = null;
 
         function show(el, on) { if (el) { el.hidden = !on; } }
+
+        function visible(el) { return el && !el.hidden && el.offsetParent !== null; }
+
+        function focusables(container) {
+            return Array.prototype.slice.call(container.querySelectorAll('button, input, a[href], summary'))
+                .filter(function (el) { return el.offsetParent !== null; });
+        }
+
+        // Een balk of box onderaan mag de focus van de pagina niet afdekken
+        // (WCAG 2.4.11): zolang hij staat, scrolt de browser een gefocust
+        // element tot boven de banner.
+        function reserveSpace(on) {
+            if (isModal) { return; }
+            if (on && banner && !banner.hidden) {
+                if (previousScrollPadding === null) { previousScrollPadding = html.style.scrollPaddingBottom; }
+                html.style.scrollPaddingBottom = (banner.offsetHeight + 16) + 'px';
+            } else if (previousScrollPadding !== null) {
+                html.style.scrollPaddingBottom = previousScrollPadding;
+                previousScrollPadding = null;
+            }
+        }
 
         function render() {
             var state = consent.get();
             show(banner, !state && prefs.hidden);
             show(backdrop, !state && prefs.hidden);
             show(floatBtn, !!state);
+            reserveSpace(!state && prefs.hidden);
+            // Een modale banner krijgt de focus, anders zit een
+            // toetsenbordgebruiker achter een scherm dat hij niet ziet.
+            if (isModal && !state && prefs.hidden && !banner.contains(document.activeElement)) {
+                var first = focusables(banner)[0];
+                if (first) { first.focus(); }
+            }
             var idWrap = q('[data-dcb-id-wrap]');
             if (state && state.id) {
                 q('[data-dcb-id]').textContent = state.id;
@@ -219,9 +250,17 @@
         }
 
         function done() {
+            var wasInside = root.contains(document.activeElement);
             show(prefs, false);
             show(prefsBackdrop, false);
             render();
+            // De focus stond op een knop die nu weg is: zet hem terug op de
+            // plek van waaruit de instellingen geopend zijn, of op de knop om
+            // ze later weer te openen.
+            if (wasInside) {
+                if (visible(lastFocus) && !root.contains(lastFocus)) { lastFocus.focus(); }
+                else if (visible(floatBtn)) { floatBtn.focus(); }
+            }
         }
 
         qa('[data-dcb-accept]').forEach(function (b) { b.addEventListener('click', function () { consent.acceptAll(); done(); }); });
@@ -236,9 +275,17 @@
         prefsBackdrop.addEventListener('click', function () { if (consent.get()) { closePrefs(); } });
 
         root.addEventListener('keydown', function (e) {
-            if (e.key === 'Escape' && !prefs.hidden && consent.get()) { closePrefs(); }
-            if (e.key === 'Tab' && !prefs.hidden) {
-                var f = qa('.dcb-prefs button, .dcb-prefs input, .dcb-prefs a').filter(function (el) { return el.offsetParent !== null; });
+            if (e.key === 'Escape' && !prefs.hidden) {
+                // Zonder keuze terug naar de banner, met een keuze dicht.
+                closePrefs();
+                if (!consent.get()) {
+                    var customize = q('[data-dcb-customize]');
+                    if (visible(customize)) { customize.focus(); }
+                }
+            }
+            var trap = !prefs.hidden ? prefs : (isModal && visible(banner) ? banner : null);
+            if (e.key === 'Tab' && trap) {
+                var f = focusables(trap);
                 if (!f.length) { return; }
                 if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
                 else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
