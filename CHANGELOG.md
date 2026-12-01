@@ -2,6 +2,10 @@
 
 All notable changes to `dashed-cookies` will be documented in this file.
 
+## v4.2.1 - 2026-12-01
+
+- Toegankelijkheid cookiebanner: focus gaat naar de banner en blijft erin, gaat na een keuze terug, Escape sluit de voorkeuren, schakelaars hebben een rol en omschrijving, en scroll-padding zorgt dat de balk geen focus afdekt.
+
 ## v4.2.0 - 2026-11-25
 
 ### Changed
